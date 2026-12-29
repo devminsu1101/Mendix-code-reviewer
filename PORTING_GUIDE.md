@@ -3,7 +3,7 @@
 새 환경에 설치하거나, **다른 Mendix 앱에 붙일 때** 보는 문서입니다.
 도구가 무엇을 하는지·왜 그렇게 만들었는지는 [`README.md`](./README.md)를 보세요.
 
-> 최종 확인: 2026-08-12 (코드 기준으로 재작성)
+> 최종 확인: 2026-12-29 (커밋 시점 조회와 원격 질의응답 추가. 그 외 절은 2026-08-12 기준)
 
 ---
 
@@ -13,7 +13,8 @@
 | :--- | :--- |
 | Node.js | **v18 이상** (개발·검증 환경은 v24.14) |
 | 패키지 매니저 | npm (개발 환경 v11) |
-| Mendix 계정 | 대상 앱에 접근 가능한 **Personal Access Token** |
+| Git | **2.36 이상** — `snapshot` · `changes`에 필요 (개발·검증 환경은 2.48) |
+| Mendix 계정 | 대상 앱에 접근 가능한 **Personal Access Token**. `snapshot`은 Git도 읽으므로 `mx:modelrepository:repo:read` 권한 필요 |
 | 메모리 | 여유 RAM 4GB 이상 권장 (flow 400개 규모 기준) |
 | 네트워크 | Mendix Team Server API 접근 (사내 프록시 환경이면 확인 필요) |
 
@@ -121,6 +122,20 @@ curl -X POST http://localhost:3000/webhook/mendix \
 
 > 예전 문서에 있던 "최근 1시간 내 수정분만 분석하는 Delta 모드"는 **제거되었습니다.** 시간 기반 추측이 실제로 동작하지 않았습니다. 증분 분석은 스냅샷 diff 방식으로 재설계 중이며 계획은 [`NEXT.md`](./NEXT.md)에 있습니다.
 
+### 4-5. 커밋 시점 조회와 비교 — `npm run snapshot` / `commits` / `changes`
+
+```bash
+npm run commits  -- <브랜치> [개수]
+npm run snapshot -- <브랜치> [커밋] [--force]
+npm run changes  -- <커밋A> <커밋B> [모듈.문서명 | files/경로]
+```
+
+- `snapshot`은 커밋을 생략하면 최신 커밋을 저장합니다. 이미 저장한 커밋이면 `저장본 사용`이 나오고 바로 끝납니다. `--force`는 모델까지 처음부터 다시 읽습니다.
+- 새 커밋은 모델 전체를 읽으므로 **수 분** 걸립니다.
+- 모델은 저장됐는데 Java 등 파일만 실패했다면, 같은 명령을 다시 실행할 때 **파일만 다시 받습니다.**
+
+기능 설명과 한계는 [`README.md` 3-6](./README.md#3-6-snapshot--commits--changes--커밋-시점-조회와-비교)에 있습니다.
+
 ---
 
 ## 5. 산출물
@@ -129,9 +144,11 @@ curl -X POST http://localhost:3000/webhook/mendix \
 | :--- | :--- |
 | `review` | `reports/<앱이름>/<브랜치>/YYYYMMDD_HHMM_rev<커밋ID>.md` |
 | `guide` | `reports/Onboarding/Master_Onboarding_Guide_<ISO타임스탬프>.md` |
+| `snapshot` | `snapshots/<커밋ID>/` |
 
 - `<앱이름>`은 `MENDIX_APP_NAME`이고, 미설정 시 App UUID입니다.
 - `reports/`는 `.gitignore`에 있습니다. 공유하려면 파일을 따로 복사하세요.
+- `snapshots/`도 `.gitignore`에 있습니다. **앱의 로직과 Java 소스가 그대로 담기므로 소스 원본과 똑같이 취급하세요.** OneDrive·iCloud 같은 동기화 폴더 밖에 두고, 필요 없어지면 폴더를 지우면 됩니다.
 - 리포트는 **해당 커밋의 변경분이 아니라 그 시점 브랜치 전체 상태**입니다. 문서 상단에도 명시됩니다.
 
 ---
@@ -187,6 +204,23 @@ curl -X POST http://localhost:3000/webhook/mendix \
 1. [Mendix Developer Portal](https://home.mendix.com)에서 토큰 유효성 확인
 2. 해당 App의 팀 멤버로 등록되어 있는지 확인
 3. `MENDIX_APP_ID`가 정확한 UUID인지 확인 (앱 이름이 아닙니다)
+
+</details>
+
+<details>
+<summary><b>snapshot — "Java 등 모델 밖의 파일을 받지 못했습니다"</b></summary>
+
+모델은 저장됐고 Git에서 파일을 받는 단계만 실패한 상태입니다. 메시지 뒤쪽에 실제 원인이 나옵니다.
+
+1. 같은 명령을 다시 실행합니다. 파일만 다시 받습니다.
+2. 인증 오류라면 토큰에 `mx:modelrepository:repo:read` 권한이 있는지 확인합니다.
+3. 계속 실패하면 Git 캐시만 지우고 다시 실행합니다. 저장된 모델은 지워지지 않습니다.
+
+```bash
+rm -rf snapshots/.repo.git
+```
+
+해결되기 전에는 `changes`의 Java 비교 결과를 믿지 마세요.
 
 </details>
 
@@ -249,7 +283,88 @@ Mendix 새 버전의 기능을 분석하려면 SDK 업데이트가 필요하지�
 
 ---
 
-## 8. 운영 팁
+## 8. 원격 질의응답 (Claude Code)
+
+켜 둔 PC에서 Claude Code를 실행하고, **웹 브라우저나 모바일에서 질문하고 답을 받는** 방법입니다. 작업 PC에 CLI를 설치할 수 없거나 이동 중일 때, 고객 문의 대응과 코드 검토에 씁니다.
+
+```
+질문 (웹 / 모바일) → claude.ai → 켜 둔 PC의 Claude Code → snapshot · changes → 근거와 함께 답변
+```
+
+수정은 하지 않습니다. 답을 바탕으로 **Studio Pro에서 직접 고치고 커밋**하면, 다음 질문부터 새 커밋이 반영됩니다.
+
+### 8-1. 시작하기 전에
+
+> ⚠️ **고객 프로젝트라면 먼저 허용을 받으세요.** 질문, 답변, Claude가 읽은 소스 일부가 Anthropic으로 전송되고 원격 세션의 대화 기록도 그쪽에 저장됩니다. 소스 저장본은 켜 둔 PC에 남습니다. 고객사의 보안 정책을 우회하는 용도로 쓰지 마세요.
+
+- **본인 계정**으로 씁니다. 대화 기록은 로그인한 계정에 남아 계정 주인이 볼 수 있습니다.
+- Claude **유료 구독(Pro 이상)**이 필요합니다. API 키로는 원격 접속이 안 됩니다. Team·Enterprise는 관리자가 Remote Control을 켜야 합니다.
+- 접속하는 쪽 네트워크에서 `claude.ai`가 열려야 합니다.
+
+### 8-2. 켜 둘 PC 준비
+
+1~3장대로 설치하고 `.env`를 만든 뒤, 조회가 되는지 먼저 확인합니다.
+
+```bash
+npm test
+npm run commits  -- <브랜치> 5
+npm run snapshot -- <브랜치>
+```
+
+조회 명령은 자동 허용하고 파일 수정 도구는 막습니다. `.claude/`는 git에 올라가지 않으므로 **PC마다 만들어야 합니다.**
+
+```bash
+mkdir -p .claude
+cat > .claude/settings.local.json <<'JSON'
+{
+  "permissions": {
+    "allow": [
+      "Bash(npm run snapshot:*)",
+      "Bash(npm run commits:*)",
+      "Bash(npm run changes:*)"
+    ],
+    "deny": ["Edit", "Write", "NotebookEdit"]
+  }
+}
+JSON
+```
+
+이 설정은 수정 **도구**를 막습니다. 다른 셸 명령까지 막는 것은 아니므로, 실행 승인 요청이 오면 내용을 보고 허용하세요.
+
+### 8-3. 실행과 접속 (macOS)
+
+```bash
+claude                                          # 처음 한 번: 폴더 신뢰, /login 후 /exit
+caffeinate -is claude --remote-control "세션이름"
+```
+
+1. 전원을 연결하고 덮개를 열어 둡니다. 화면 잠금은 괜찮지만 **덮개를 닫거나 전원을 빼면 끊길 수 있습니다.**
+2. 다른 기기의 브라우저에서 `claude.ai/code`에 같은 계정으로 로그인합니다.
+3. 세션 목록에서 위 이름을 엽니다.
+
+### 8-4. 제대로 되는지 확인
+
+| 확인 | 기준 |
+| :--- | :--- |
+| 연결 | 브라우저에서 보낸 질문이 PC 터미널에도 보인다 |
+| 근거 | 답변에 커밋 ID와 `모듈.문서명`이 있다 |
+| 최신 여부 | 답변의 커밋이 `npm run commits` 첫 줄과 같다 |
+| 정확도 | 이미 답을 아는 질문(예: 특정 Java 액션을 호출하는 플로우 전부)의 결과가 Studio Pro의 Find usages와 같다 |
+
+질문 예시
+- "최신 커밋에서 뭐가 바뀌었어? 문제 될 만한 게 있어?"
+- "이 화면에서 저장이 안 되는 조건을 찾아줘"
+- "이 Java 액션을 고치면 영향받는 플로우를 전부 알려줘"
+
+### 8-5. 한계
+
+- **커밋된 코드만 봅니다.** 커밋 전 작업, 운영 DB, 서버 로그는 볼 수 없고, 운영에 배포된 버전이 최신 커밋과 다를 수 있습니다.
+- **AI 답변은 틀릴 수 있습니다.** 고객에게 전달하기 전에 근거로 나온 문서를 Studio Pro에서 확인하세요.
+- **검증 범위**: macOS에서 실행하고 웹 브라우저로 접속하는 것까지 확인했습니다. 모바일 접속과 Windows에서 켜 두는 방식은 아직 확인하지 않았습니다.
+
+---
+
+## 9. 운영 팁
 
 - **토큰은 개인 자산입니다.** 공용 서버에 올릴 때는 전용 계정/토큰을 따로 발급하고, 유출 시 재발급이 가장 싼 대응입니다.
 - **`reports/`는 git에 올라가지 않습니다.** 팀에 공유할 땐 파일을 따로 전달하세요. 리포트에는 flow·엔티티 이름 등 내부 구조가 그대로 들어갑니다.
