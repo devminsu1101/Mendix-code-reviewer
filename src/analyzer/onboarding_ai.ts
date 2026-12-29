@@ -125,8 +125,12 @@ export async function generateAIGuide(model: IModel, appName: string) {
 
     const metadata = await extractMetadata(model);
     const genAI = new GoogleGenerativeAI(apiKey);
-    
-    const modelCandidates = ["gemini-2.5-flash", "gemini-3-flash"];
+     
+    const modelCandidates = [
+        // "gemini-2.5-flash", 
+        "gemini-3.1-flash-lite",
+        // "gemini-3.8-flash",
+    ];
 
     const prompt = `
         너는 10년 차 Mendix 전문 시니어 개발자이자 기술 리드야. 
@@ -180,7 +184,8 @@ export async function generateAIGuide(model: IModel, appName: string) {
 
             return text;
         } catch (error: any) {
-            console.log(`❌ [${modelName}] 시도 실패 (다음 모델로 전환)`);
+            // console.log(`❌ [${modelName}] 시도 실패 (다음 모델로 전환)`);
+            console.log(`❌ [${modelName}] 시도 실패 : ${error?.message}`);
         }
     }
     throw new Error("❌ 가이드 생성에 실패했습니다.");

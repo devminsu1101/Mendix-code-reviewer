@@ -9,7 +9,7 @@
 //
 // 타입 검사로는 못 잡는다(값이 아니라 타입만 보므로). 런타임 확인이 유일한 방어선이다.
 
-import { microflows, domainmodels, security } from "mendixmodelsdk";
+import { microflows, domainmodels, security, scheduledevents, projects } from "mendixmodelsdk";
 
 const CLASSES: Record<string, unknown> = {
     "microflows.LoopedActivity": microflows.LoopedActivity,
@@ -34,6 +34,15 @@ const CLASSES: Record<string, unknown> = {
     "microflows.CommitAction": microflows.CommitAction,
     "microflows.DeleteAction": microflows.DeleteAction,
     "domainmodels.NoGeneralization": domainmodels.NoGeneralization,
+    // 상속 엔티티 persistable 해석. 사라지면 비영속 상속 NP_ 엔티티가 다시 D002·D005 오탐이 된다.
+    "domainmodels.Generalization": domainmodels.Generalization,
+    // 스케줄 주기 표시(9.12+). 사라지면 전부 "주기 확인 불가"로 떨어진다.
+    "scheduledevents.MinuteSchedule": scheduledevents.MinuteSchedule,
+    "scheduledevents.HourSchedule": scheduledevents.HourSchedule,
+    "scheduledevents.DaySchedule": scheduledevents.DaySchedule,
+    "scheduledevents.WeekSchedule": scheduledevents.WeekSchedule,
+    "scheduledevents.MonthSchedule": scheduledevents.MonthSchedule,
+    "scheduledevents.YearSchedule": scheduledevents.YearSchedule,
     // D005가 역할 등급을 판정하는 데 쓴다.
     "security.ProjectSecurity": security.ProjectSecurity,
     "security.UserRole": security.UserRole,
@@ -64,6 +73,11 @@ const PROPERTIES: Array<[label: string, cls: unknown, prop: string]> = [
     ["domainmodels.AccessRule", domainmodels.AccessRule, "memberAccesses"],
     ["domainmodels.AccessRule", domainmodels.AccessRule, "allowDelete"],
     ["domainmodels.MemberAccess", domainmodels.MemberAccess, "accessRights"],
+    ["domainmodels.Generalization", domainmodels.Generalization, "generalizationQualifiedName"],
+    ["domainmodels.NoGeneralization", domainmodels.NoGeneralization, "persistable"],
+    ["scheduledevents.ScheduledEvent", scheduledevents.ScheduledEvent, "schedule"],
+    // Exclude된 문서 제외. 사라지면 Exclude해 둔 *_Legacy flow가 다시 고아·L002로 잡힌다.
+    ["projects.Document", projects.Document, "excluded"],
 ];
 
 const ENUM_VALUES: Record<string, { name: string } | undefined> = {

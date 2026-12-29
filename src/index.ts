@@ -38,7 +38,9 @@ export async function startReview(requestedBranch?: string, withBlame = false) {
         //    커밋당 모델을 새로 여는 작업이라 비싸다. 기본은 끄고 --blame일 때만 돈다.
         let blame: Map<string, BlameResult> | undefined;
         if (withBlame) {
-            const top10 = [...allIssues]
+            // 고아의 결함은 리포트 집계에서 빠지므로 도입 커밋을 추적할 대상도 아니다.
+            const top10 = allIssues
+                .filter((i) => !i.orphan)
                 .sort((a, b) => b.score - a.score || a.location.localeCompare(b.location))
                 .slice(0, 10);
             console.time("  └ blame");

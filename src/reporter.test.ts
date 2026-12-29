@@ -15,7 +15,9 @@ import {
     renderRuleScoreboard,
     renderCleanRule,
     catalogRuleIds,
+    renderDeleteCandidates,
 } from "./analyzer/reporter.js";
+import { groupOrphans, formatSchedule } from "./analyzer/graph.js";
 import { boundLabel, worstBound } from "./analyzer/logic.js";
 
 let failures = 0;
@@ -382,6 +384,69 @@ console.log("\n🧪 규칙별 섹션 — 열이 가장 많은 규칙(D005)\n");
         "익명 노출이 관리자 전용보다 먼저 온다"
     );
     assert(out.includes("열린 대상 등급(익명 → 일반 → 관리자 전용)"), "규칙의 정렬 축을 밝힌다");
+}
+
+// ── 12. 고아 flow — 지우는 단위로 묶는다 ──────────────────────────────
+//
+// 고아의 결함(L002 등)이 KPI 🔴에 섞이면 실제로 고칠 것이 묻힌다(실측: RamsesKR L002 10건 중 4건,
+// HHI 상단 "여러 규칙" 표에 고아 3개). 그래서 고아는 삭제 후보 섹션에만 둔다.
+console.log("\n🧪 삭제 후보 — 고아 flow를 지우는 단위로 묶는다\n");
+{
+    const g = fakeGraph([
+        ["M.Live", "M", "Page"],
+        ["M.Root", "M", null],
+        ["M.Sub", "M", null],
+        ["M.Shared", "M", null],
+        ["M.Root2", "M", null],
+        ["M.CycA", "M", null],
+        ["M.CycB", "M", null],
+    ]);
+    const calls: Record<string, string[]> = {
+        "M.Live": [],
+        "M.Root": ["M.Sub", "M.Shared"],
+        "M.Sub": [],
+        "M.Shared": [],
+        "M.Root2": ["M.Shared"],
+        "M.CycA": ["M.CycB"],
+        "M.CycB": ["M.CycA"],
+    };
+    const actions: Record<string, number> = { "M.Live": 5, "M.Root": 10, "M.Sub": 4, "M.Shared": 6, "M.Root2": 1, "M.CycA": 2, "M.CycB": 2 };
+    for (const [q, cs] of Object.entries(calls)) {
+        Object.assign(g.flows.get(q), { calls: new Set(cs), actionCount: actions[q] });
+        for (const c of cs) {
+            if (!g.callers.has(c)) g.callers.set(c, new Set());
+            g.callers.get(c).add(q);
+        }
+    }
+
+    const groups = groupOrphans(g);
+    const byRoot = new Map(groups.map((x) => [x.root, x]));
+    assert(!groups.some((x) => x.members.includes("M.Live")), "도달 가능한 flow는 묶음에 없다");
+    assert(byRoot.get("M.Root")?.members.length === 3, "뿌리 + 하위 2개가 한 묶음");
+    assert(byRoot.get("M.Root")?.actionCount === 20, "액션 합계 = 묶음 전체");
+    assert(byRoot.has("M.Root2") && byRoot.get("M.Root2")!.members.includes("M.Shared"), "공유 하위 flow는 양쪽 묶음에 보인다");
+    assert(groups.some((x) => x.members.includes("M.CycA") && x.members.includes("M.CycB")), "뿌리 없는 순환 고아도 빠지지 않는다");
+    assert(groups[0].root === "M.Root", "지웠을 때 사라지는 액션 수 순");
+
+    const out = renderDeleteCandidates(
+        [issue({ ruleId: "L002", location: "M.Sub", orphan: true }), issue({ ruleId: "L006", location: "M.Root", orphan: true })],
+        g
+    );
+    assert(out.includes("flow 6개"), "공유 하위 flow는 합계에서 한 번만 센다");
+    assert(/\| `M\.Root` \| 2 \| 20 \| L002 \|/.test(out), "숨은 결함은 묶음 안 규칙의 합집합 (L006 자신은 제외)");
+    const tables = tableColumnCounts(out);
+    assert(tables.length === 1 && allEqual(tables[0]), "삭제 후보 표의 열 개수가 헤더·구분선·본문에서 같다");
+}
+
+// ── 13. 스케줄 주기 표시 ──────────────────────────────────────────────
+// 실측: 9.12 이후 모델은 주기가 `schedule` 객체에 있어, 예전 interval만 읽으면 전부 "0 Minute"이었다.
+console.log("\n🧪 스케줄 주기 — 9.12+ schedule 객체\n");
+{
+    assert(formatSchedule({ kind: "Minute", multiplier: 10 }) === "10분마다", "분 단위");
+    assert(formatSchedule({ kind: "Day", hour: 3, minute: 5 }) === "매일 03:05", "매일 HH:MM");
+    assert(formatSchedule({ kind: "Week", hour: 9, minute: 0, days: ["월", "금"] }) === "매주 월·금 09:00", "요일 지정");
+    assert(formatSchedule({ kind: "Legacy", legacy: "5 Minutes" }) === "5 Minutes", "9.12 이전 모델은 예전 표기");
+    assert(formatSchedule({ kind: "Unknown" }) === "주기 확인 불가", "판정 실패는 숨기지 않는다");
 }
 
 console.log(failures === 0 ? "\n✅ 전부 통과" : `\n❌ ${failures}건 실패`);

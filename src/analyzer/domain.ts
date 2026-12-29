@@ -2,7 +2,7 @@
 import { IModel, domainmodels, security } from "mendixmodelsdk";
 import { ReviewIssue } from "./issue.js";
 import { MendixRules } from "./rules.js";
-import { isPersistableEntity, ModelGraph } from "./graph.js";
+import { ModelGraph } from "./graph.js";
 
 const SYSTEM_MODULES = new Set(["System", "Administration"]);
 
@@ -150,11 +150,12 @@ async function readSecurityContext(model: IModel): Promise<SecurityContext> {
     return ctx;
 }
 
-/** graph.ts와 판정이 갈리면 D003과 L001이 서로 다른 얘기를 하게 된다. 한 곳에서 가져온다. */
-const isPersistable = isPersistableEntity;
-
 export async function analyzeDomain(model: IModel, graph: ModelGraph): Promise<ReviewIssue[]> {
     console.log("🔍 [Domain] 데이터 구조·보안·의존성 분석 시작...");
+
+    // graph.ts와 판정이 갈리면 D003과 L001이 서로 다른 얘기를 하게 된다. 한 곳에서 가져온다.
+    // 상속 체인까지 해석된 값이다 (비영속 부모를 상속한 NP_ 엔티티를 영속으로 오판하던 문제).
+    const isPersistable = (qName: string) => graph.entityIndexes.get(qName)?.persistable ?? true;
 
     const { level: securityLevel, tiers } = await readSecurityContext(model);
     const securityIsOn = securityLevel !== security.SecurityLevel.CheckNothing;
@@ -255,7 +256,7 @@ export async function analyzeDomain(model: IModel, graph: ModelGraph): Promise<R
             }
 
             // D002 — NP_ 접두사인데 persistable
-            if (entity.name.startsWith("NP_") && isPersistable(entity)) {
+            if (entity.name.startsWith("NP_") && isPersistable(qName)) {
                 add(
                     "NP_PERSISTABLE_ERROR",
                     qName,
@@ -276,7 +277,7 @@ export async function analyzeDomain(model: IModel, graph: ModelGraph): Promise<R
             // 이제 실제 XPath에서 뽑은 조회 키를 근거로 지목한다.
             const indexInfo = graph.entityIndexes.get(qName);
             const queryKeys = graph.entityQueryKeys.get(qName);
-            if (isPersistable(entity) && queryKeys && queryKeys.size > 0) {
+            if (isPersistable(qName) && queryKeys && queryKeys.size > 0) {
                 // leftmost prefix: 복합 인덱스의 2번째 이후 속성은 단독 조회를 받쳐주지 않는다.
                 const covered = indexInfo?.leadingAttrs ?? new Set<string>();
                 const uncovered = [...queryKeys.entries()]
@@ -355,7 +356,7 @@ export async function analyzeDomain(model: IModel, graph: ModelGraph): Promise<R
             }
 
             // D004/D005 — 접근 규칙 (보안이 켜져 있을 때만 의미 있음)
-            if (securityIsOn && isPersistable(entity)) {
+            if (securityIsOn && isPersistable(qName)) {
                 if (entity.accessRules.length === 0) {
                     add(
                         "NO_ACCESS_RULE",
@@ -400,7 +401,11 @@ export async function analyzeDomain(model: IModel, graph: ModelGraph): Promise<R
                                 : a
                         );
                         const writes = open.some((r) => r.grant.writes);
-                        const roles = [...new Set(open.flatMap((r) => r.roleQNames))];
+                        // 게스트 사용자 역할에 묶인 모듈 역할을 표시한다. 안 그러면 "익명 — Data.Admin,
+                        // Data.User"처럼 어느 역할 때문에 익명 판정이 났는지 읽는 사람이 검증할 수 없다.
+                        const roles = [...new Set(open.flatMap((r) => r.roleQNames))]
+                            .sort((a, b) => Number(tiers.guest.has(b)) - Number(tiers.guest.has(a)))
+                            .map((r) => (tiers.guest.has(r) ? `${r}(게스트)` : r));
 
                         const severity = accessSeverity(worst.tier);
 

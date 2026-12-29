@@ -13,6 +13,7 @@ import {
     accessSeverity,
     RoleTiers,
 } from "./analyzer/domain.js";
+import { resolvePersistable } from "./analyzer/graph.js";
 
 let failures = 0;
 const assert = (cond: boolean, msg: string) => {
@@ -98,6 +99,31 @@ console.log("\n🧪 D005 severity — 등급이 정하고, 쓰기는 순서만 �
     assert(accessSeverity("general") === "Warning", "일반 사용자 노출은 검토 대상");
     assert(accessSeverity("adminOnly") === "Warning", "관리자 전용은 검토 대상");
     assert(accessSeverity("unknown") === "Warning", "판정 불가는 Error로 올리지 않는다");
+}
+
+// ── 4. 상속 엔티티의 persistable ──────────────────────────────────────
+//
+// 실측 오탐: RamsesKR 리팩토링으로 `Booking.NP_Booking`이 비영속 부모
+// `RefactorCommon.NP_CalculateParents`를 상속하게 됐는데, 상속 엔티티를 무조건 영속으로
+// 봐서 D002(NP_ 명명)·D005(익명 노출)에 🔴 8건이 떴다. 부모 체인을 따라가야 한다.
+console.log("\n🧪 상속 엔티티 persistable — 부모 설정을 따른다\n");
+{
+    const r = resolvePersistable(
+        new Map<string, boolean | string>([
+            ["R.NP_CalculateParents", false],
+            ["B.NP_Booking", "R.NP_CalculateParents"],
+            ["B.NP_Grandchild", "B.NP_Booking"],
+            ["W.WarehouseLabelFile", "System.FileDocument"],
+            ["X.A", "X.B"],
+            ["X.B", "X.A"],
+            ["P.Plain", true],
+        ])
+    );
+    assert(r.get("B.NP_Booking") === false, "비영속 부모를 상속하면 비영속 (이번 오탐)");
+    assert(r.get("B.NP_Grandchild") === false, "2단 상속도 조부모 설정을 따른다");
+    assert(r.get("W.WarehouseLabelFile") === true, "System.* 부모(수집 안 됨)는 영속");
+    assert(r.get("X.A") === true && r.get("X.B") === true, "순환은 무한루프 없이 영속으로 둔다");
+    assert(r.get("P.Plain") === true, "상속 없는 엔티티는 자기 설정 그대로");
 }
 
 console.log(failures === 0 ? "\n✅ 전부 통과" : `\n❌ ${failures}건 실패`);

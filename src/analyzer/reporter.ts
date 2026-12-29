@@ -1,7 +1,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { ReviewIssue } from "./issue.js";
-import { ModelGraph } from "./graph.js";
+import { ModelGraph, groupOrphans } from "./graph.js";
 import { MendixRules, BestPractice } from "./rules.js";
 import { BlameResult, issueKey, summarizeCommitOrigin } from "./blame.js";
 
@@ -167,6 +167,15 @@ export function renderCleanRule(ruleId: string): string {
     let out = `### ✅ [${ruleId}] ${rule?.name ?? "(알 수 없는 규칙)"} — 0건\n\n`;
     out += `${rule?.description ?? "-"}\n\n`;
     out += `▸ 이 규칙에 걸린 곳이 없습니다. (목표: ${rule?.target ?? "-"})\n`;
+    return out;
+}
+
+/** L006은 규칙표에 건수를 남기되, 목록은 삭제 후보 섹션 하나에서만 보여준다. */
+function renderOrphanPointer(issues: ReviewIssue[]): string {
+    const rule = RULE_BY_ID.get("L006");
+    let out = `### ⚠️ [L006] ${rule?.name ?? "도달 불가 flow"} — ${issues.length}건\n\n`;
+    out += `${rule?.description ?? "-"}\n\n`;
+    out += `▸ 목록과 함께 지워지는 하위 flow, 숨은 결함은 아래 **🗑️ 삭제 후보** 섹션에 모았습니다.\n`;
     return out;
 }
 
@@ -376,7 +385,10 @@ export function renderModuleHealth(issues: ReviewIssue[], graph: ModelGraph): st
         return s;
     };
 
-    for (const node of graph.flows.values()) ensure(node.module).flows++;
+    // 고아 flow는 이슈에서 빠졌으므로 분모에서도 뺀다. 안 그러면 죽은 코드가 많은 모듈일수록 건강해 보인다.
+    for (const node of graph.flows.values()) {
+        if (graph.reach.get(node.qName)?.reachable) ensure(node.module).flows++;
+    }
     for (const issue of issues) {
         const s = ensure(moduleOf(issue.location));
         if (issue.severity === "Error") s.errors++;
@@ -398,6 +410,43 @@ export function renderModuleHealth(issues: ReviewIssue[], graph: ModelGraph): st
     return out;
 }
 
+/**
+ * 고아 flow를 "지우는 단위"로 보여준다.
+ *
+ * 고아의 결함(L002 등)은 실행되지 않으니 고칠 대상이 아니다. 그래서 KPI·규칙 섹션에서 뺐다.
+ * 대신 숨은 결함을 한 줄 남긴다 — 고아 판정이 틀렸을 때(Java 액션·문자열 호출) 그 결함이
+ * 리포트에서 조용히 사라지면 안 되기 때문이다.
+ */
+export function renderDeleteCandidates(orphanIssues: ReviewIssue[], graph: ModelGraph): string {
+    const groups = groupOrphans(graph);
+    if (groups.length === 0) return `어떤 진입점에서도 도달할 수 없는 flow가 없습니다.\n`;
+
+    const rulesByFlow = new Map<string, Set<string>>();
+    for (const i of orphanIssues) {
+        if (!rulesByFlow.has(i.location)) rulesByFlow.set(i.location, new Set());
+        rulesByFlow.get(i.location)!.add(i.ruleId);
+    }
+
+    const distinct = new Set(groups.flatMap((g) => g.members));
+    const totalActions = [...distinct].reduce((n, q) => n + (graph.flows.get(q)?.actionCount ?? 0), 0);
+
+    let out =
+        `어떤 진입점(페이지·메뉴·스케줄·공개 서비스·엔티티 이벤트·워크플로우)에서도 호출되지 않는 flow입니다. ` +
+        `실행되지 않으므로 위 KPI·규칙 집계에서 뺐고, **삭제를 권합니다.**\n\n` +
+        `> Java 액션이나 문자열로만 호출되는 flow라면 고아가 아닙니다. 그 경우 예외로 문서화하고, ` +
+        `**숨은 결함** 열의 규칙을 실제 이슈로 보셔야 합니다.\n\n` +
+        `묶음 ${groups.length}개 / flow ${distinct.size}개 / 액션 ${totalActions}개. ` +
+        `뿌리를 지우면 같은 줄의 하위 flow도 함께 고아로 남습니다. *지웠을 때 사라지는 액션 수* 순입니다.\n\n`;
+    out += `| 뿌리 flow | 함께 지울 flow | 액션 합계 | 숨은 결함 |\n| :--- | ---: | ---: | :--- |\n`;
+    for (const g of groups) {
+        const rules = new Set<string>();
+        for (const q of g.members) for (const r of rulesByFlow.get(q) ?? []) if (r !== "L006") rules.add(r);
+        const sub = g.members.length - 1;
+        out += `| \`${g.root}\` | ${sub > 0 ? sub : "-"} | ${g.actionCount} | ${[...rules].sort().join("·") || "-"} |\n`;
+    }
+    return out;
+}
+
 function renderEntryPointProfile(graph: ModelGraph): string {
     const byKind = new Map<string, number>();
     for (const e of graph.entryPoints) byKind.set(e.kind, (byKind.get(e.kind) ?? 0) + 1);
@@ -406,7 +455,12 @@ function renderEntryPointProfile(graph: ModelGraph): string {
     const reachable = reviewable.filter((f) => graph.reach.get(f.qName)?.reachable).length;
     const orphans = reviewable.length - reachable;
 
-    let out = `- **리뷰 대상 flow ${reviewable.length}개** (전체 ${graph.flows.size}개) — 도달 가능 ${reachable}개 / 고아 ${orphans}개\n`;
+    let out = `- **리뷰 대상 flow ${reviewable.length}개** (전체 ${graph.flows.size}개) — 도달 가능 ${reachable}개 / 고아 ${orphans}개`;
+    out += orphans > 0 ? ` (점수에서 제외 — 🗑️ 삭제 후보 섹션 참조)\n` : `\n`;
+    const ex = graph.excludedDocs;
+    if (ex && ex.flows + ex.pages > 0) {
+        out += `- **Studio Pro에서 Exclude된 문서는 분석하지 않음:** flow ${ex.flows}개, 페이지 ${ex.pages}개\n`;
+    }
     if (graph.excludedModules.size > 0) {
         // 사유를 모듈마다 붙인다. 이름만 나열하면 우리 모듈이 테마로 오분류돼 빠져도
         // 읽는 사람이 알아챌 방법이 없다 (DesignAsset이 실제로 그랬다).
@@ -428,10 +482,14 @@ function renderEntryPointProfile(graph: ModelGraph): string {
 
 export async function generateReport(
     commitInfo: CommitInfo,
-    issues: ReviewIssue[],
+    allIssues: ReviewIssue[],
     graph: ModelGraph,
     blame?: Map<string, BlameResult>
 ) {
+    // 고아 flow의 결함은 지울 코드의 결함이다. 이하 모든 집계는 실행되는 코드만 대상으로 하고,
+    // 고아 쪽은 삭제 후보 섹션에서 숨은 결함으로만 보여준다.
+    const issues = allIssues.filter((i) => !i.orphan);
+    const orphanIssues = allIssues.filter((i) => i.orphan);
     const safeAppName = commitInfo.appName || "UnknownApp";
     const safeBranchName = commitInfo.branch || "main";
     const reportDir = path.join(process.cwd(), "reports", safeAppName, safeBranchName);
@@ -525,12 +583,18 @@ export async function generateReport(
         content +=
             group.length === 0
                 ? renderCleanRule(ruleId)
-                : renderRuleSection(ruleId, group, graph, blame);
+                : ruleId === "L006"
+                  ? renderOrphanPointer(group)
+                  : renderRuleSection(ruleId, group, graph, blame);
         content += `\n`;
     }
 
     content += `## 🔑 인덱스가 필요한 속성\n\n`;
     content += renderIndexPlan(issues, graph);
+    content += `\n`;
+
+    content += `## 🗑️ 삭제 후보 (고아 flow)\n\n`;
+    content += renderDeleteCandidates(orphanIssues, graph);
     content += `\n`;
 
     content += `## 🏢 모듈별 건강도\n\n`;

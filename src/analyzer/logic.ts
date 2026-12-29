@@ -593,6 +593,9 @@ function analyzeFlow(node: FlowNode, graph: ModelGraph): ReviewIssue[] {
     };
 
     const issues = detectFlowIssues(node, hotPath).map(toIssue);
+    // 고아 flow의 결함은 지울 코드의 결함이다. 집계에서 빼고 삭제 후보에만 싣는다.
+    // L006 자신은 표시하지 않는다 — 그건 삭제 후보 목록의 뿌리이고, 규칙표에 남아야 한다.
+    if (!reach?.reachable) for (const issue of issues) issue.orphan = true;
 
     // L006 — 고아 flow. 그래프가 있어야만 판정 가능하므로 여기서 처리한다.
     if (!reach?.reachable && (graph.callers.get(node.qName)?.size ?? 0) === 0) {
@@ -632,7 +635,8 @@ export async function analyzeLogic(graph: ModelGraph): Promise<ReviewIssue[]> {
             console.error(`❌ [Logic] ${node.qName} 분석 실패: ${(err as Error).message}`);
         }
 
-        const fp = getFingerprint(node);
+        // 고아와의 중복은 공통화할 게 아니라 고아를 지우면 끝난다.
+        const fp = graph.reach.get(node.qName)?.reachable ? getFingerprint(node) : null;
         if (fp) {
             if (!fingerprints.has(fp)) fingerprints.set(fp, []);
             fingerprints.get(fp)!.push(node.qName);

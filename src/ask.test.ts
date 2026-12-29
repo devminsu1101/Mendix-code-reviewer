@@ -112,6 +112,7 @@ try {
     put(java, "// BEGIN USER CODE\nreturn 1;\n");
     put("userlib/a.jar", "jar-1");
     put("App.mpr", "model-1");
+    put("mprcontents/00/2a/x.mxunit", "unit-1");
     put("theme/note.txt", "same");
     git("add", ".");
     git("commit", "--quiet", "-m", "1");
@@ -119,6 +120,7 @@ try {
     put(java, "// BEGIN USER CODE\nreturn 2;\n");
     put("userlib/a.jar", "jar-2");
     put("App.mpr", "model-2");
+    put("mprcontents/00/2a/x.mxunit", "unit-2");
     git("commit", "--quiet", "-am", "2");
     const second = git("rev-parse", "HEAD");
 
@@ -130,12 +132,12 @@ try {
     }
     const at = (id: string, file: string) => path.join(base, id, "files", file);
     assert(fs.readFileSync(at(first, java), "utf8").includes("return 1") && fs.readFileSync(at(second, java), "utf8").includes("return 2"), "커밋마다 그 시점의 Java 본문을 받는다");
-    assert(!fs.existsSync(at(second, "userlib/a.jar")) && !fs.existsSync(at(second, "App.mpr")), "jar와 mpr 내용은 받지 않는다");
+    assert(!fs.existsSync(at(second, "userlib/a.jar")) && !fs.existsSync(at(second, "App.mpr")) && !fs.existsSync(at(second, "mprcontents")), "jar와 모델 원본(mpr, mxunit) 내용은 받지 않는다");
     assert(fs.readFileSync(path.join(base, second, "files.txt"), "utf8").includes("userlib/a.jar"), "받지 않은 파일도 목록에 남는다");
     const fileList = diffSnapshots(base, first, second);
     assert(fileList.includes(`변경  files/${java}`), "Java 변경이 목록에 나온다");
     assert(fileList.includes("변경  files/userlib/a.jar (내용 없음)"), "jar 교체를 알 수 있다");
-    assert(!/App\.mpr|note|files\.txt|⚠️/.test(fileList), "바뀌지 않은 파일과 관리용 파일은 나오지 않는다");
+    assert(!/App\.mpr|mxunit|note|files\.txt|⚠️/.test(fileList), "바뀌지 않은 파일과 관리용 파일은 나오지 않는다");
     assert(/-return 1;[\s\S]*\+return 2;/.test(diffSnapshots(base, first, second, `files/${java}`)), "Java 파일의 상세 차이");
     assert(diffSnapshots(base, A, second).includes("files/ 비교를 믿을 수 없습니다"), "파일을 받지 못한 커밋이면 경고한다");
 

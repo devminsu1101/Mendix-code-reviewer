@@ -5,3 +5,4 @@ reports/
 snapshots/
 .claude/
 .claude/settings.local.json
+.sf/

@@ -4,7 +4,7 @@
 // 개별 마이크로플로우를 고립시켜 보는 대신, 호출 그래프 / 엔티티 사용 / 진입점 도달성을
 // 먼저 확보해야 리뷰가 "이거 크네요" 수준을 벗어난다.
 
-import { IModel, domainmodels, microflows } from "mendixmodelsdk";
+import { IModel, domainmodels, microflows, scheduledevents } from "mendixmodelsdk";
 import { parseXPathKeys } from "./xpath.js";
 
 export type FlowKind = "Microflow" | "Nanoflow";
@@ -122,6 +122,8 @@ export interface ModelGraph {
     excludedModules: Map<string, string>;
     /** 지적 대상 모듈 이름 */
     reviewableModules: Set<string>;
+    /** Studio Pro에서 Exclude되어 분석에서 뺀 문서 수 */
+    excludedDocs: { flows: number; pages: number };
 }
 
 /** 모듈이 리뷰 대상인지 판정. 마켓플레이스/테마 모듈은 우리가 고칠 수 있는 코드가 아니다. */
@@ -314,13 +316,39 @@ function collectFlowRefs(root: { traverse(visit: (s: any) => void): void }): Set
 }
 
 /**
- * 상속 엔티티는 부모의 persistable을 따르므로 여기서는 판단하지 않고 true로 둔다.
- * (비영속인데 true로 잡히면 룰이 헛돌 뿐, 조용히 누락되지는 않는다.)
+ * 엔티티 자신이 정한 persistable, 또는 상속이면 부모 qName.
+ *
+ * 부모 엔티티 객체를 바로 따라가지 않는 이유: 도메인 모델은 모듈 순서로 로드되므로
+ * 부모 모듈이 아직 load() 전일 수 있다. 이름만 모아 두고 전부 읽은 뒤 해석한다.
  */
-export function isPersistableEntity(entity: domainmodels.Entity): boolean {
+function readOwnPersistable(entity: domainmodels.Entity): boolean | string {
     const gen = entity.generalization;
     if (gen instanceof domainmodels.NoGeneralization) return gen.persistable;
+    if (gen instanceof domainmodels.Generalization) return gen.generalizationQualifiedName || true;
     return true;
+}
+
+/**
+ * 상속 체인을 따라 실제 persistable을 정한다. 상속 엔티티는 부모 설정을 따른다.
+ * 맵에 없는 부모(System.FileDocument 등 — 시스템 모듈은 수집하지 않음)와 순환은 true.
+ * 실제로 System.* 상속은 영속이고, 순환은 판정 불가이므로 기존 동작(true)을 유지한다.
+ */
+export function resolvePersistable(raw: Map<string, boolean | string>): Map<string, boolean> {
+    const result = new Map<string, boolean>();
+    for (const qName of raw.keys()) {
+        const seen = new Set<string>();
+        let cur: boolean | string | undefined = raw.get(qName);
+        while (typeof cur === "string") {
+            if (seen.has(cur) || !raw.has(cur)) {
+                cur = true;
+                break;
+            }
+            seen.add(cur);
+            cur = raw.get(cur);
+        }
+        result.set(qName, cur ?? true);
+    }
+    return result;
 }
 
 function readEntityIndexes(entity: domainmodels.Entity): EntityIndexInfo {
@@ -343,8 +371,75 @@ function readEntityIndexes(entity: domainmodels.Entity): EntityIndexInfo {
         count: entity.indexes.length,
         indexedAttrs,
         leadingAttrs,
-        persistable: isPersistableEntity(entity),
+        // 상속 체인은 도메인 모델을 전부 읽은 뒤 resolvePersistable로 확정한다.
+        persistable: true,
     };
+}
+
+export interface ScheduleShape {
+    kind: "Minute" | "Hour" | "Day" | "Week" | "Month" | "Year" | "Legacy" | "Unknown";
+    multiplier?: number;
+    hour?: number;
+    minute?: number;
+    days?: string[];
+    /** Legacy 전용: 9.12 이전 interval + intervalType */
+    legacy?: string;
+}
+
+/** 스케줄 표시 문자열. SDK 객체 없이 테스트할 수 있도록 모양만 받는다. */
+export function formatSchedule(s: ScheduleShape): string {
+    const hhmm = () => `${String(s.hour ?? 0).padStart(2, "0")}:${String(s.minute ?? 0).padStart(2, "0")}`;
+    switch (s.kind) {
+        case "Minute":
+            return `${s.multiplier}분마다`;
+        case "Hour":
+            return `${s.multiplier}시간마다` + (s.minute ? ` (매시 ${s.minute}분)` : "");
+        case "Day":
+            return `매일 ${hhmm()}`;
+        case "Week":
+            return `매주 ${(s.days ?? []).join("·") || "요일 미지정"} ${hhmm()}`;
+        case "Month":
+            return "매월";
+        case "Year":
+            return "매년";
+        case "Legacy":
+            return s.legacy || "주기 확인 불가";
+        default:
+            return "주기 확인 불가";
+    }
+}
+
+/**
+ * Mendix 9.12부터 주기는 `schedule` 객체에 있다. 예전 `interval`/`intervalType`은
+ * 그대로 남아 0을 돌려주기 때문에, 그것만 읽으면 모든 스케줄이 "0 Minute"으로 나온다.
+ */
+function describeSchedule(se: scheduledevents.ScheduledEvent): string {
+    let shape: ScheduleShape = { kind: "Unknown" };
+    try {
+        let s: scheduledevents.Schedule | null = null;
+        try {
+            s = se.schedule;
+        } catch {
+            /* 9.12 이전 메타모델에는 없는 속성 */
+        }
+        if (s instanceof scheduledevents.MinuteSchedule) shape = { kind: "Minute", multiplier: s.multiplier };
+        else if (s instanceof scheduledevents.HourSchedule)
+            shape = { kind: "Hour", multiplier: s.multiplier, minute: s.minuteOffset };
+        else if (s instanceof scheduledevents.DaySchedule)
+            shape = { kind: "Day", hour: s.hourOfDay, minute: s.minuteOfHour };
+        else if (s instanceof scheduledevents.WeekSchedule) {
+            const names: Array<[boolean, string]> = [
+                [s.monday, "월"], [s.tuesday, "화"], [s.wednesday, "수"], [s.thursday, "목"],
+                [s.friday, "금"], [s.saturday, "토"], [s.sunday, "일"],
+            ];
+            shape = { kind: "Week", hour: s.hourOfDay, minute: s.minuteOfHour, days: names.filter(([on]) => on).map(([, n]) => n) };
+        } else if (s instanceof scheduledevents.MonthSchedule) shape = { kind: "Month" };
+        else if (s instanceof scheduledevents.YearSchedule) shape = { kind: "Year" };
+        else if (!s) shape = { kind: "Legacy", legacy: `${se.interval} ${se.intervalType?.name ?? ""}`.trim() };
+    } catch {
+        /* 판정 실패는 "확인 불가"로 드러낸다 */
+    }
+    return formatSchedule(shape);
 }
 
 async function collectEntryPoints(
@@ -359,7 +454,8 @@ async function collectEntryPoints(
             const se = await seProxy.load();
             const target = se.microflowQualifiedName;
             if (!target || !isUserModule(target)) continue;
-            const cadence = `${se.interval} ${se.intervalType?.name ?? ""}`.trim();
+            if (seProxy.excluded) continue;
+            const cadence = describeSchedule(se);
             entries.push({
                 kind: "ScheduledEvent",
                 label: `스케줄 ${se.name} (${cadence}${se.enabled ? "" : ", 비활성"})`,
@@ -373,6 +469,7 @@ async function collectEntryPoints(
 
     // 2. 엔티티 이벤트 핸들러 — 해당 엔티티가 커밋/삭제될 때마다 실행된다.
     //    호출처가 코드 어디에도 안 보이기 때문에, 빠뜨리면 멀쩡한 flow가 "고아"로 오판된다.
+    const ownPersistable = new Map<string, boolean | string>();
     for (const dmProxy of model.allDomainModels()) {
         try {
             const dm = await dmProxy.load();
@@ -382,6 +479,7 @@ async function collectEntryPoints(
                 // 인덱스 현황도 여기서 같이 읽는다. 도메인 모델을 두 번 열지 않기 위해서다
                 // (flow 로딩이 2분 30초인 마당에 도메인 모델 재순회를 추가할 이유가 없다).
                 entityIndexes.set(`${moduleName}.${entity.name}`, readEntityIndexes(entity));
+                ownPersistable.set(`${moduleName}.${entity.name}`, readOwnPersistable(entity));
 
                 for (const handler of entity.eventHandlers) {
                     const target = handler.microflowQualifiedName;
@@ -400,6 +498,10 @@ async function collectEntryPoints(
         } catch {
             /* 무시 */
         }
+    }
+    for (const [qName, persistable] of resolvePersistable(ownPersistable)) {
+        const info = entityIndexes.get(qName);
+        if (info) info.persistable = persistable;
     }
 
     // 3. 문서 유형별 일괄 수집.
@@ -422,6 +524,8 @@ async function collectEntryPoints(
 
     for (const { proxies, kind, label } of documentSources) {
         for (const proxy of proxies) {
+            // Exclude된 문서는 앱에 포함되지 않는다. 진입점으로 치면 죽은 flow를 살려 두게 된다.
+            if (proxy.excluded) continue;
             try {
                 const doc = await proxy.load();
                 for (const target of collectFlowRefs(doc as any)) {
@@ -488,7 +592,65 @@ function computeReach(
     return reach;
 }
 
-function computeEntityUsage(flows: Map<string, FlowNode>): Map<string, EntityUsage> {
+export interface OrphanGroup {
+    /** 지우는 출발점. 아무도 호출하지 않는 고아 flow */
+    root: string;
+    /** root 포함, root를 지우면 함께 고아로 남는 flow들 */
+    members: string[];
+    actionCount: number;
+}
+
+/**
+ * 고아 flow를 "지우는 단위"로 묶는다.
+ *
+ * 뿌리 = 도달 불가 + 호출자 없음 (L006과 같은 조건). 뿌리에서 callee를 따라가며 도달 불가인
+ * flow를 모은다. 고아끼리 서로 부르는 순환에는 뿌리가 없으므로, 어느 묶음에도 안 든 고아는
+ * 스스로 뿌리가 된다 — 안 그러면 보고서에서 조용히 사라진다.
+ */
+export function groupOrphans(
+    graph: Pick<ModelGraph, "flows" | "reach" | "callers">
+): OrphanGroup[] {
+    const isOrphan = (q: string) => {
+        const node = graph.flows.get(q);
+        return !!node && node.reviewable && !graph.reach.get(q)?.reachable;
+    };
+    const orphans = [...graph.flows.keys()].filter(isOrphan).sort();
+    const roots = orphans.filter((q) => (graph.callers.get(q)?.size ?? 0) === 0);
+
+    const covered = new Set<string>();
+    const groups: OrphanGroup[] = [];
+    const collect = (root: string) => {
+        const members: string[] = [];
+        const stack = [root];
+        const seen = new Set<string>([root]);
+        while (stack.length > 0) {
+            const q = stack.pop()!;
+            members.push(q);
+            covered.add(q);
+            for (const callee of graph.flows.get(q)?.calls ?? []) {
+                if (!seen.has(callee) && isOrphan(callee)) {
+                    seen.add(callee);
+                    stack.push(callee);
+                }
+            }
+        }
+        groups.push({
+            root,
+            members,
+            actionCount: members.reduce((n, q) => n + (graph.flows.get(q)?.actionCount ?? 0), 0),
+        });
+    };
+    for (const root of roots) collect(root);
+    for (const q of orphans) if (!covered.has(q)) collect(q);
+
+    return groups.sort((a, b) => b.actionCount - a.actionCount || a.root.localeCompare(b.root));
+}
+
+/** 도달 가능한 flow만 센다. 고아는 삭제 후보로 따로 보고하며, 엔티티의 노출 반경에 넣지 않는다. */
+function computeEntityUsage(
+    flows: Map<string, FlowNode>,
+    reach: Map<string, ReachInfo>
+): Map<string, EntityUsage> {
     const usage = new Map<string, EntityUsage>();
     const ensure = (entity: string): EntityUsage => {
         let u = usage.get(entity);
@@ -500,6 +662,7 @@ function computeEntityUsage(flows: Map<string, FlowNode>): Map<string, EntityUsa
     };
 
     for (const node of flows.values()) {
+        if (!reach.get(node.qName)?.reachable) continue;
         for (const e of node.reads) ensure(e).readBy.add(node.qName);
         for (const e of node.writes) ensure(e).writtenBy.add(node.qName);
         for (const e of node.commits) ensure(e).committedBy.add(node.qName);
@@ -543,6 +706,8 @@ function computeEntityQueryKeys(
 
     for (const node of flows.values()) {
         if (!node.reviewable) continue;
+        // 고아에서만 쓰는 조회 키에 인덱스를 권하면, 지울 코드를 위해 인덱스를 만들게 된다.
+        if (!reach.get(node.qName)?.reachable) continue;
         // 진입 **유형**이 아니라 **가중치**로 판정한다.
         // 비활성 스케줄은 kind가 "ScheduledEvent"인 채로 weight만 1로 낮춰 두었기 때문에,
         // kind로 보면 꺼져 있는 스케줄이 무인 경로로 계산되어
@@ -592,10 +757,14 @@ export async function buildGraph(model: IModel): Promise<ModelGraph> {
         `   > 모듈 ${reviewableModules.size}개 리뷰 대상 / ${excludedModules.size}개 제외 (마켓플레이스·테마)`
     );
 
-    const flowProxies: Array<{ proxy: any; kind: FlowKind }> = [
+    // Exclude된 문서는 앱에 포함되지 않는다 — 고아도 아니고 분석 대상도 아니다.
+    // 리팩토링 후 Exclude해 둔 *_Legacy flow가 고아·L002로 계속 잡히던 원인.
+    const allFlowProxies: Array<{ proxy: any; kind: FlowKind }> = [
         ...model.allMicroflows().map((p) => ({ proxy: p, kind: "Microflow" as FlowKind })),
         ...model.allNanoflows().map((p) => ({ proxy: p, kind: "Nanoflow" as FlowKind })),
     ].filter(({ proxy }) => isUserModule(proxy.qualifiedName));
+    const flowProxies = allFlowProxies.filter(({ proxy }) => !proxy.excluded);
+    const excludedFlowCount = allFlowProxies.length - flowProxies.length;
 
     const flows = new Map<string, FlowNode>();
     const failures: string[] = [];
@@ -641,7 +810,9 @@ export async function buildGraph(model: IModel): Promise<ModelGraph> {
     // 페이지에서의 호출도 진입점으로 잡는다 (가장 수가 많아 별도 처리)
     const entityIndexes = new Map<string, EntityIndexInfo>();
     const entryPoints = await collectEntryPoints(model, entityIndexes);
-    const pageProxies = model.allPages().filter((p) => isUserModule(p.qualifiedName));
+    const allPageProxies = model.allPages().filter((p) => isUserModule(p.qualifiedName));
+    const pageProxies = allPageProxies.filter((p) => !p.excluded);
+    const excludedPageCount = allPageProxies.length - pageProxies.length;
     for (let i = 0; i < pageProxies.length; i += BATCH_SIZE) {
         const batch = pageProxies.slice(i, i + BATCH_SIZE);
         await Promise.all(
@@ -665,7 +836,7 @@ export async function buildGraph(model: IModel): Promise<ModelGraph> {
     }
 
     const reach = computeReach(flows, entryPoints);
-    const entityUsage = computeEntityUsage(flows);
+    const entityUsage = computeEntityUsage(flows, reach);
     const entityQueryKeys = computeEntityQueryKeys(flows, reach);
 
     const indexedEntities = [...entityIndexes.values()].filter((i) => i.count > 0).length;
@@ -696,5 +867,6 @@ export async function buildGraph(model: IModel): Promise<ModelGraph> {
         entityQueryKeys,
         excludedModules,
         reviewableModules,
+        excludedDocs: { flows: excludedFlowCount, pages: excludedPageCount },
     };
 }

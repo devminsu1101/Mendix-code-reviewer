@@ -8,7 +8,7 @@ import path from "node:path";
 
 /** 내용을 받지 않는 파일. 이름과 해시는 files.txt에 남으므로 추가·교체는 알 수 있다. */
 const NOT_EXTRACTED = [
-    "*.mpr", // SDK로 읽는다
+    "*.mpr", "*.mxunit", // 모델 원본(단일 파일 / 분할 형식). SDK로 읽고 비밀 값을 가린다
     "*.jar", "*.mpk", // 컴파일된 라이브러리와 위젯
     "*.otf", "*.ttf", "*.woff", "*.woff2", "*.eot",
     "/theme-cache/", // theme에서 자동 생성된다
@@ -98,14 +98,14 @@ export function hasFiles(snapshotDir: string): boolean {
     return fs.existsSync(path.join(snapshotDir, "files.txt"));
 }
 
-/** 내용을 받지 않은 파일(jar 등)의 변경. .mpr은 SDK 문서 비교로 보므로 뺀다. */
+/** 내용을 받지 않은 파일(jar 등)의 변경. 모델 원본은 SDK 문서 비교로 보므로 뺀다. */
 export function diffUnextracted(fromDir: string, toDir: string): string[] {
     const read = (dir: string) =>
         new Map(
             fs.readFileSync(path.join(dir, "files.txt"), "utf8").split("\n").filter(Boolean)
                 .map((l) => l.split("\t") as [string, string])
                 .map(([hash, file]): [string, string] => [file, hash])
-                .filter(([file]) => !file.endsWith(".mpr") && !fs.existsSync(path.join(dir, "files", file)))
+                .filter(([file]) => !/\.(mpr|mxunit)$/.test(file) && !fs.existsSync(path.join(dir, "files", file)))
         );
     const [a, b] = [read(fromDir), read(toDir)];
     return [...new Set([...a.keys(), ...b.keys()])].sort().flatMap((f) => {
