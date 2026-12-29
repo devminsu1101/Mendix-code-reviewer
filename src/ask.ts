@@ -11,13 +11,13 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { JavaScriptSerializer } from "mendixmodelsdk";
 import { getModelAtCommit } from "./client.js";
 import { CommitMeta, fetchCommits } from "./analyzer/blame.js";
 import { diffUnextracted, extractFiles, hasFiles, mendixRepo } from "./repoFiles.js";
 
-const SNAPSHOTS = fileURLToPath(new URL("../snapshots", import.meta.url));
+// .env와 같이 실행한 폴더를 기준으로 한다. 프로젝트마다 저장본이 섞이지 않는다.
+const SNAPSHOTS = path.join(process.cwd(), "snapshots");
 const BATCH_SIZE = 10;
 
 export interface DocJob {

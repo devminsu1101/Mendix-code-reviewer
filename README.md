@@ -17,6 +17,7 @@ Mendix는 소스가 전부 바이너리(`.mpr` = SQLite)라 `git diff`도 `git b
 | [`npm run review -- <브랜치> --blame`](#3-2---blame--도입-시점-역추적) | 상위 결함이 **언제·어느 커밋에서** 들어왔는지 역추적 | "이거 왜 이래?"의 답이 필요할 때 | ✅ (느림) |
 | [`npm run snapshot`](#3-6-snapshot--commits--changes--커밋-시점-조회와-비교) / `npm run commits` | **특정 커밋 시점의 전체 코드**(모델 + Java 등)를 텍스트로 저장 | Studio Pro 없이 코드를 읽거나 검색할 때 | ✅ |
 | [`npm run changes`](#3-6-snapshot--commits--changes--커밋-시점-조회와-비교) | 저장한 **두 커밋의 차이**를 문서 단위로 비교 | "그 사이 뭐가 바뀌었어?" | ✅ |
+| [`npm run project`](./PORTING_GUIDE.md#8-2-프로젝트-폴더-만들기) | 앱마다 설정·저장본·기록이 분리된 **프로젝트 폴더** 생성 | 앱을 여러 개 다룰 때, 원격으로 질문할 때 | ✅ |
 | [`npm run guide`](#3-3-npm-run-guide--ai-온보딩-가이드) | 모델 메타데이터를 근거로 신규 투입자용 프로젝트 안내서를 AI가 작성 | 신규 인력 합류 시 | ✅ |
 | [`npm test`](#3-4-npm-test--npm-run-selfcheck--자기-검증) / `npm run selfcheck` | SDK 심볼·파서·리포터 회귀 검증 (**자격증명 불필요**) | SDK 올릴 때, 코드 고칠 때 | ✅ |
 | [`npm run server`](#3-5-npm-run-server--웹훅-수신-실험-단계) | 웹훅을 받아 리뷰를 트리거하는 Express 서버 | — | 🧪 실험 |
@@ -412,6 +413,8 @@ npm run changes  -- 225d75d1 4b429f12 files/javasource/module/actions/Action.jav
 | Java·JavaScript 소스, 테마, 엑셀 템플릿 등 | Mendix Git | `snapshots/<커밋ID>/files/<원본 경로>` |
 | jar·위젯·폰트·`theme-cache` | 이름과 해시만 | `snapshots/<커밋ID>/files.txt` |
 
+저장 위치는 **명령을 실행한 폴더** 기준입니다. 프로젝트 폴더에서 실행하면 그 폴더에 저장됩니다.
+
 이 명령들은 CLI만으로 쓸 수 있습니다. Claude Code와 함께 쓰면 [`CLAUDE.md`](./CLAUDE.md)의 규칙에 따라 질문에 맞는 커밋을 읽고 근거와 함께 답합니다.
 
 <details>
@@ -528,6 +531,8 @@ src/
   server.ts             웹훅 수신 (실험)
   onboarding.ts         AI 온보딩 가이드 진입점
   ask.ts                커밋 시점 조회·비교 (snapshot · commits · changes)
+  project.ts            프로젝트 폴더 생성
+  guard.mjs             프로젝트 폴더 밖 접근 차단 (Claude Code hook)
   repoFiles.ts          모델 밖의 파일(Java 등)을 Mendix Git에서 추출
   selfcheck.ts          SDK 심볼 런타임 검증
   analyzer/

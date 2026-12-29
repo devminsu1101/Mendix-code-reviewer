@@ -10,8 +10,9 @@
     "snapshot": "cross-env NODE_OPTIONS=--max-old-space-size=8192 tsx src/ask.ts snapshot",
     "commits": "cross-env NODE_OPTIONS=--max-old-space-size=8192 tsx src/ask.ts commits",
     "changes": "cross-env NODE_OPTIONS=--max-old-space-size=8192 tsx src/ask.ts changes",
+    "project": "tsx src/project.ts",
     "selfcheck": "tsx src/selfcheck.ts",
-    "test": "tsx src/selfcheck.ts && tsx src/blame.test.ts && tsx src/xpath.test.ts && tsx src/reporter.test.ts && tsx src/domain.test.ts && tsx src/ask.test.ts"
+    "test": "tsx src/selfcheck.ts && tsx src/blame.test.ts && tsx src/xpath.test.ts && tsx src/reporter.test.ts && tsx src/domain.test.ts && tsx src/ask.test.ts && tsx src/project.test.ts"
   },
   "keywords": [],
   "author": "",

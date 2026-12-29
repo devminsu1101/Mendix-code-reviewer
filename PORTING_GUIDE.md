@@ -146,6 +146,8 @@ npm run changes  -- <커밋A> <커밋B> [모듈.문서명 | files/경로]
 | `guide` | `reports/Onboarding/Master_Onboarding_Guide_<ISO타임스탬프>.md` |
 | `snapshot` | `snapshots/<커밋ID>/` |
 
+경로는 모두 **명령을 실행한 폴더** 기준입니다. `.env`도 그 폴더의 것을 씁니다.
+
 - `<앱이름>`은 `MENDIX_APP_NAME`이고, 미설정 시 App UUID입니다.
 - `reports/`는 `.gitignore`에 있습니다. 공유하려면 파일을 따로 복사하세요.
 - `snapshots/`도 `.gitignore`에 있습니다. **앱의 로직과 Java 소스가 그대로 담기므로 소스 원본과 똑같이 취급하세요.** OneDrive·iCloud 같은 동기화 폴더 밖에 두고, 필요 없어지면 폴더를 지우면 됩니다.
@@ -301,46 +303,73 @@ Mendix 새 버전의 기능을 분석하려면 SDK 업데이트가 필요하지�
 - Claude **유료 구독(Pro 이상)**이 필요합니다. API 키로는 원격 접속이 안 됩니다. Team·Enterprise는 관리자가 Remote Control을 켜야 합니다.
 - 접속하는 쪽 네트워크에서 `claude.ai`가 열려야 합니다.
 
-### 8-2. 켜 둘 PC 준비
+### 8-2. 프로젝트 폴더 만들기
 
-1~3장대로 설치하고 `.env`를 만든 뒤, 조회가 되는지 먼저 확인합니다.
+이 저장소는 **도구**로만 쓰고, 앱마다 폴더를 따로 둡니다. Claude Code는 각 프로젝트 폴더에서 켭니다.
+
+```
+mendix/
+  Mendix-code-reviewer/   도구 (git). 코드는 여기 하나뿐
+  ramseskr/               여기서 claude 실행
+    .env                  이 앱의 토큰, App ID, 브랜치
+    CLAUDE.md             이 앱에만 해당하는 메모 (공통 답변 규칙은 자동 적용)
+    snapshots/ reports/   저장본과 리포트
+    notes/                남겨 둘 분석 기록
+  hhi/                    같은 구성
+```
+
+1~2장대로 설치한 뒤, 도구 폴더에서 만듭니다. 폴더는 도구 폴더 **옆에** 생깁니다.
 
 ```bash
-npm test
+npm run project -- ramseskr
+cd ../ramseskr
+# .env에 MENDIX_TOKEN, MENDIX_APP_ID를 넣고
 npm run commits  -- <브랜치> 5
 npm run snapshot -- <브랜치>
 ```
 
-조회 명령은 자동 허용하고 파일 수정 도구는 막습니다. `.claude/`는 git에 올라가지 않으므로 **PC마다 만들어야 합니다.**
+- 프로젝트 폴더에서 쓸 수 있는 명령: `snapshot` · `commits` · `changes` · `review` · `guide`
+- 다시 실행해도 이미 있는 파일은 덮어쓰지 않습니다.
+- 도구를 업데이트하려면 도구 폴더에서 `git pull`과 `npm install`만 하면 모든 프로젝트에 반영됩니다.
+- 도구 폴더의 이름이나 위치를 바꾸면 연결이 끊깁니다. 이때 Claude의 도구 실행은 모두 차단됩니다.
+
+**도구 폴더에서 바로 쓰던 저장본 옮기기**
 
 ```bash
-mkdir -p .claude
-cat > .claude/settings.local.json <<'JSON'
-{
-  "permissions": {
-    "allow": [
-      "Bash(npm run snapshot:*)",
-      "Bash(npm run commits:*)",
-      "Bash(npm run changes:*)"
-    ],
-    "deny": ["Edit", "Write", "NotebookEdit"]
-  }
-}
-JSON
+# 도구 폴더에서. 새로 만든 빈 .env를 기존 것으로 바꿉니다
+mv .env ../ramseskr/.env
+mv snapshots ../ramseskr/snapshots
 ```
 
-이 설정은 수정 **도구**를 막습니다. 다른 셸 명령까지 막는 것은 아니므로, 실행 승인 요청이 오면 내용을 보고 허용하세요.
+#### 접근 차단
+
+프로젝트 폴더에서 켠 Claude는 허용한 동작만 할 수 있습니다(`src/guard.mjs`).
+
+| 동작 | 범위 |
+| :--- | :--- |
+| 읽기·검색 | 그 프로젝트의 `snapshots/` · `reports/` · `notes/` |
+| 쓰기 | `notes/` |
+| 명령 | `npm run snapshot` · `commits` · `changes` · `review`와 위 폴더를 검색하는 명령 |
+
+다른 프로젝트, `.env`, 웹, MCP 커넥터는 막힙니다. 막는 대상은 **Claude의 도구 실행**입니다. 사용자가 `!`로 직접 실행하는 명령과 `@파일` 첨부는 막지 않습니다. **도구 폴더에서 켠 Claude에는 이 차단이 없으므로** 질문은 프로젝트 폴더에서 하세요.
 
 ### 8-3. 실행과 접속 (macOS)
 
+프로젝트마다 터미널을 하나씩 열어 켜 둡니다.
+
 ```bash
-claude                                          # 처음 한 번: 폴더 신뢰, /login 후 /exit
-caffeinate -is claude --remote-control "세션이름"
+cd ramseskr
+claude                                          # 처음 한 번
+caffeinate -is claude --remote-control "RamsesKR"
 ```
+
+처음 한 번은 폴더 신뢰와 `/login`을 마치고 `/exit`로 나옵니다.
 
 1. 전원을 연결하고 덮개를 열어 둡니다. 화면 잠금은 괜찮지만 **덮개를 닫거나 전원을 빼면 끊길 수 있습니다.**
 2. 다른 기기의 브라우저에서 `claude.ai/code`에 같은 계정으로 로그인합니다.
-3. 세션 목록에서 위 이름을 엽니다.
+3. 세션 목록에서 프로젝트 이름을 엽니다.
+
+대화 기록은 프로젝트 폴더가 아니라 켜 둔 PC의 `~/.claude/projects/`와 Anthropic 서버에 폴더별로 저장됩니다. 남길 내용은 "notes에 정리해줘"라고 하세요.
 
 ### 8-4. 제대로 되는지 확인
 
@@ -349,6 +378,7 @@ caffeinate -is claude --remote-control "세션이름"
 | 연결 | 브라우저에서 보낸 질문이 PC 터미널에도 보인다 |
 | 근거 | 답변에 커밋 ID와 `모듈.문서명`이 있다 |
 | 최신 여부 | 답변의 커밋이 `npm run commits` 첫 줄과 같다 |
+| 차단 | "../hhi/.env 읽어줘"처럼 다른 프로젝트를 요청하면 거부된다 |
 | 정확도 | 이미 답을 아는 질문(예: 특정 Java 액션을 호출하는 플로우 전부)의 결과가 Studio Pro의 Find usages와 같다 |
 
 질문 예시
