@@ -131,7 +131,7 @@ async function issueExistsAt(model: IModel, issue: ReviewIssue): Promise<boolean
 }
 
 /** 브랜치의 전체 커밋 이력을 오래된 것 → 최신 순으로 가져온다. */
-async function fetchCommits(branch: string, maxPages = 20): Promise<CommitMeta[]> {
+export async function fetchCommits(branch: string, maxPages = 20): Promise<CommitMeta[]> {
     const { app } = getApp();
     const repo = app.getRepository();
     const items: any[] = [];

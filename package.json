@@ -7,8 +7,11 @@
     "review": "cross-env NODE_OPTIONS=--max-old-space-size=8192 tsx src/index.ts",
     "server": "cross-env NODE_OPTIONS=--max-old-space-size=8192 tsx src/server.ts",
     "guide": "cross-env NODE_OPTIONS=--max-old-space-size=8192 tsx src/onboarding.ts",
+    "snapshot": "cross-env NODE_OPTIONS=--max-old-space-size=8192 tsx src/ask.ts snapshot",
+    "commits": "cross-env NODE_OPTIONS=--max-old-space-size=8192 tsx src/ask.ts commits",
+    "changes": "cross-env NODE_OPTIONS=--max-old-space-size=8192 tsx src/ask.ts changes",
     "selfcheck": "tsx src/selfcheck.ts",
-    "test": "tsx src/selfcheck.ts && tsx src/blame.test.ts && tsx src/xpath.test.ts && tsx src/reporter.test.ts && tsx src/domain.test.ts"
+    "test": "tsx src/selfcheck.ts && tsx src/blame.test.ts && tsx src/xpath.test.ts && tsx src/reporter.test.ts && tsx src/domain.test.ts && tsx src/ask.test.ts"
   },
   "keywords": [],
   "author": "",
